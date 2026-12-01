@@ -202,7 +202,7 @@ pub struct Settings {
     pub backdrop_blur: Option<u32>,
     /// Library view mode ("grid" or "list"). Defaults to "grid".
     pub library_view_mode: Option<String>,
-    /// Whether to minimize to system tray instead of taskbar. Default: true.
+    /// Whether closing the window hides it in the tray instead of quitting. Default: true.
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
     /// Whether to start the application minimized to the system tray. Default: false.

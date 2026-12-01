@@ -56,17 +56,17 @@ pub(crate) fn reveal_in_explorer_inner(path: &str) -> AppResult<()> {
     }
 }
 
-/// Minimizes the window to the system tray if the setting is enabled,
-/// otherwise performs a regular minimize.
+/// Hides the window in the system tray when the reader closes it, or closes it when that
+/// setting is off.
 #[tauri::command]
-pub fn minimize_to_tray(
+pub fn close_to_tray(
     window: tauri::WebviewWindow,
     state: tauri::State<SettingsState>,
 ) -> IpcResult<()> {
-    minimize_to_tray_inner(window, &state).into()
+    close_to_tray_inner(window, &state).into()
 }
 
-fn minimize_to_tray_inner(
+fn close_to_tray_inner(
     window: tauri::WebviewWindow,
     state: &tauri::State<SettingsState>,
 ) -> AppResult<()> {
@@ -78,8 +78,8 @@ fn minimize_to_tray_inner(
             .map_err(|e| AppError::Other(format!("Failed to hide window: {}", e)))?;
     } else {
         window
-            .minimize()
-            .map_err(|e| AppError::Other(format!("Failed to minimize window: {}", e)))?;
+            .close()
+            .map_err(|e| AppError::Other(format!("Failed to close window: {}", e)))?;
     }
 
     Ok(())

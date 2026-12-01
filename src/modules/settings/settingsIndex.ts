@@ -31,7 +31,7 @@ const INDEX = [
     title: "Hide Riot Client on Game start",
   },
   { id: "general.autoRun", key: "autoRun", title: "Auto run" },
-  { id: "general.minimizeToTray", key: "minimizeToTray", title: "Minimize to system tray" },
+  { id: "general.minimizeToTray", key: "minimizeToTray", title: "Close to system tray" },
   { id: "general.startInTray", key: "startInTray", title: "Start minimized to tray" },
   {
     id: "general.readGameLog",

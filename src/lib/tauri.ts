@@ -652,7 +652,7 @@ export const api = {
 
   // Shell
   revealInExplorer: (path: string) => invokeResult<void>("reveal_in_explorer", { path }),
-  minimizeToTray: () => invokeResult<void>("minimize_to_tray"),
+  closeToTray: () => invokeResult<void>("close_to_tray"),
 
   // Support report
   buildSupportReport: (problem: string, notes: string, includeGameLog: boolean) =>

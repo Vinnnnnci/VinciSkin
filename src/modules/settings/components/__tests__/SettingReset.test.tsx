@@ -59,7 +59,7 @@ describe("the gear", () => {
     );
     await user.keyboard("{Escape}");
 
-    await user.click(screen.getByLabelText("Actions for Minimize to system tray"));
+    await user.click(screen.getByLabelText("Actions for Close to system tray"));
     await waitFor(() =>
       expect(screen.getByRole("menuitem", { name: "Reset setting" })).toHaveAttribute(
         "data-disabled",

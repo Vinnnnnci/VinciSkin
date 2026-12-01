@@ -30,7 +30,7 @@ export function StartupAndTraySection({ settings, onSave }: StartupAndTraySectio
       <SettingGroup id="general.tray" title="Tray">
         <SettingRow
           setting="minimizeToTray"
-          description="Minimizing hides the window to the tray instead of the taskbar. Click the tray icon to restore it."
+          description="Closing the window keeps VinciSkin running in the tray. Click the tray icon to restore it."
           control={
             <Switch
               checked={settings.minimizeToTray}

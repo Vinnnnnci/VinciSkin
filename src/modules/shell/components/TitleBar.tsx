@@ -187,11 +187,11 @@ export function TitleBar({ title = "VinciSkin", appInfo }: TitleBarProps) {
     };
   }, [appWindow]);
 
-  const handleMinimize = () => {
-    api.minimizeToTray();
-  };
+  /* Minimizing keeps a taskbar button. Only the close button is allowed to leave the
+     taskbar, and it is what the tray setting is about. */
+  const handleMinimize = () => appWindow.minimize();
   const handleMaximize = () => appWindow.toggleMaximize();
-  const handleClose = () => appWindow.close();
+  const handleClose = () => api.closeToTray();
 
   return (
     <header

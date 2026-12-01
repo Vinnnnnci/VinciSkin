@@ -919,7 +919,7 @@ Card `Startup and tray`:
 | Group   | Rows                                                                                                       |
 | ------- | ---------------------------------------------------------------------------------------------------------- |
 | Startup | Auto run, and its dependent Start in tray unless update available. Always start patcher at launch. Open on |
-| Tray    | Minimize to system tray, Start minimized to tray                                                           |
+| Tray    | Close to system tray, Start minimized to tray                                                              |
 | Updates | Download updates automatically                                                                             |
 
 ### The rest

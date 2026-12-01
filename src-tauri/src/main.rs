@@ -162,7 +162,7 @@ fn main() {
             commands::rename_mod_profile,
             // Shell
             commands::reveal_in_explorer,
-            commands::minimize_to_tray,
+            commands::close_to_tray,
             // Storage
             commands::detect_storage_medium,
             // Workshop

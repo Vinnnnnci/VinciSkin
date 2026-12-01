@@ -91,8 +91,23 @@ fn a_progress_line_is_not_a_failure() {
         r#"[LoaderDiag] OpenThread(THREAD_QUERY_LIMITED_INFORMATION) failed; Win32=87"#,
     );
 
-    assert!(inner.status.state.is_none());
     assert!(inner.status.error.is_none());
+}
+
+#[test]
+fn the_next_scan_drops_the_last_games_verdict() {
+    let mut inner = Inner::default();
+
+    apply_loader_line(&mut inner, r#"[inj] game found pid=4242 tid=99"#);
+    apply_loader_line(&mut inner, "[dll] info: Init done!");
+    assert!(inner.saw_injected);
+
+    apply_loader_line(&mut inner, "[inj] game exited");
+    apply_loader_line(&mut inner, "[inj] waiting for game");
+
+    assert!(!inner.saw_attached);
+    assert!(!inner.saw_injected);
+    assert_eq!(inner.status.state.as_deref(), Some("scanning"));
 }
 
 #[test]
@@ -142,4 +157,60 @@ fn a_partial_line_waits_for_its_newline() {
 
     refresh_from_log(&mut inner);
     assert_eq!(inner.status.error.as_deref(), Some("Win32=5"));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_loader_script_survives_a_chinese_path() {
+    use windows_sys::Win32::Globalization::{GetOEMCP, WideCharToMultiByte};
+
+    const SAMPLE: &str = "测试目录";
+
+    /* A console code page that cannot hold the sample would read the same garbage
+    from any encoding, so the test says nothing on such a machine. */
+    let wide: Vec<u16> = SAMPLE.encode_utf16().collect();
+    let mut bytes = vec![0u8; wide.len() * 2 + 2];
+    let mut replaced = 0i32;
+
+    // SAFETY: `bytes` is sized for the worst case, and `replaced` is a local.
+    let written = unsafe {
+        WideCharToMultiByte(
+            GetOEMCP(),
+            0,
+            wide.as_ptr(),
+            wide.len() as i32,
+            bytes.as_mut_ptr(),
+            bytes.len() as i32,
+            std::ptr::null(),
+            &mut replaced,
+        )
+    };
+    if written <= 0 || replaced != 0 {
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let chinese = dir.path().join(SAMPLE);
+    fs::create_dir(&chinese).unwrap();
+
+    let out = chinese.join("out.txt");
+    let script_path = chinese.join("run.cmd");
+    write_script(
+        &script_path,
+        &format!(
+            "@echo off\r\necho ok > \"{}\"\r\nexit /b\r\n",
+            out.display()
+        ),
+    )
+    .unwrap();
+
+    let status = std::process::Command::new("cmd")
+        .arg("/c")
+        .arg("call")
+        .arg(&script_path)
+        .status()
+        .unwrap();
+
+    assert!(status.success());
+    assert_eq!(fs::read_to_string(&out).unwrap().trim(), "ok");
 }

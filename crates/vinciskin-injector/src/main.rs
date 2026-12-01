@@ -25,7 +25,8 @@ mod win {
     };
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
@@ -37,6 +38,9 @@ mod win {
 
     /// The window the game is expected to show, matched case-insensitively.
     const GAME_WINDOW: &str = "league of legends";
+
+    /// The exit code a process that is still running reports.
+    const STILL_ACTIVE: u32 = 259;
 
     /// The functions the legacy DLL exports and this host calls.
     pub struct Api {
@@ -189,17 +193,26 @@ mod win {
         None
     }
 
-    /// Whether `pid` still exists, which is how long the session lasts.
+    /// Whether `pid` is a running process, rather than an object another handle keeps open.
     pub fn process_alive(pid: u32) -> bool {
-        // SAFETY: the handle is closed once, and a null answer means the process is gone.
+        /* A finished game can stay openable for as long as the client or its anti-cheat
+        holds a handle to it, so opening the process says nothing on its own. */
+        let mut code: u32 = 0;
+
+        // SAFETY: the handle is closed once, and both calls take it as a value.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle.is_null() {
                 return false;
             }
+            let ok = GetExitCodeProcess(handle, &mut code);
             CloseHandle(handle);
+            if ok == 0 {
+                return false;
+            }
         }
-        true
+
+        code == STILL_ACTIVE
     }
 
     /// Every running process whose executable is `exe`.
@@ -387,6 +400,46 @@ mod win {
             _ => Err("usage: vinciskin-inj --dll <path> --overlay <path>".into()),
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        use super::process_alive;
+
+        /// Whether the process object behind `pid` can be opened, which is all the old
+        /// liveness check asked.
+        fn opens(pid: u32) -> bool {
+            // SAFETY: the handle is closed once.
+            unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if handle.is_null() {
+                    return false;
+                }
+                CloseHandle(handle);
+            }
+            true
+        }
+
+        #[test]
+        fn a_process_that_exited_is_not_alive_while_its_handle_is_open() {
+            let mut child = std::process::Command::new("cmd")
+                .args(["/c", "exit", "0"])
+                .spawn()
+                .expect("a shell to run");
+            let pid = child.id();
+            child.wait().expect("the shell to exit");
+
+            /* `child` holds the process handle, which keeps the object openable. The
+            old check called a game like this alive for the rest of the host's life,
+            so it never scanned for the next one. */
+            assert!(opens(pid));
+            assert!(!process_alive(pid));
+        }
+    }
 }
 
 /// Print one line to the log the app reads back.
@@ -513,7 +566,8 @@ fn main() -> std::process::ExitCode {
             win::sleep(500);
         }
 
-        drain(&api);
+        /* Nothing here pulls the DLL's log: the game that wrote it is gone, and its
+        exit line is the last one this session has. */
         say("inj", "game exited");
     }
 }

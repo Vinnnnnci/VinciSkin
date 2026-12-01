@@ -17,6 +17,7 @@
 //! Its console is hidden, so its output is redirected to a log file that
 //! `status` reads back.
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -269,6 +270,17 @@ mod elevated {
         ok != 0 && code == STILL_ACTIVE as u32
     }
 
+    /// Release the handles, ending whatever the job still holds.
+    pub fn close(handle: Handle) {
+        // SAFETY: both handles came from the calls above, and are closed once.
+        unsafe {
+            if handle.job != 0 {
+                CloseHandle(handle.job as HANDLE);
+            }
+            CloseHandle(handle.process as HANDLE);
+        }
+    }
+
     /// Stop the process behind `handle`, and its children.
     pub fn kill(handle: Handle) {
         // SAFETY: the process and job handles are live, and are closed once.
@@ -297,6 +309,7 @@ mod elevated {
         false
     }
     pub fn kill(_handle: Handle) {}
+    pub fn close(_handle: Handle) {}
 
     pub fn run_and_wait(_exe: &str, _args: &str) -> AppResult<()> {
         Err(AppError::Other("elevation is Windows only".into()))
@@ -542,7 +555,7 @@ impl PatcherState {
             ));
         }
 
-        inner.handle = None;
+        let handle = inner.handle.take();
         inner.status = PatcherStatus {
             game_running: false,
             ..PatcherStatus::default()
@@ -550,6 +563,9 @@ impl PatcherState {
         crate::logging::end_session();
 
         let Some(pid) = pid else {
+            if let Some(handle) = handle {
+                elevated::close(handle);
+            }
             return Ok(ForcedStop {
                 found: false,
                 killed: false,
@@ -563,6 +579,9 @@ impl PatcherState {
         /* A loader at the same integrity ends on the first try, and only one that refuses
         needs the prompt. */
         if probe::kill_loader() && wait_for_exit(pid, Duration::from_secs(3)) {
+            if let Some(handle) = handle {
+                elevated::close(handle);
+            }
             return Ok(ForcedStop {
                 found: true,
                 killed: true,
@@ -571,7 +590,11 @@ impl PatcherState {
             });
         }
 
-        elevated::run_and_wait("taskkill.exe", &format!("/F /PID {pid} /T"))?;
+        let result = elevated::run_and_wait("taskkill.exe", &format!("/F /PID {pid} /T"));
+        if let Some(handle) = handle {
+            elevated::close(handle);
+        }
+        result?;
 
         let killed = wait_for_exit(pid, Duration::from_secs(5));
 
@@ -589,7 +612,15 @@ impl PatcherState {
         if inner.handle.is_some_and(elevated::alive) {
             return Err(AppError::Other("the patcher is already running".into()));
         }
-        inner.handle = None;
+
+        /* The wrapper behind a dead handle is gone, so nothing is left in its
+        job to end. A loader still listed keeps the handle, because closing the
+        job would end it before the session that owns it is stopped. */
+        if probe::loader_pid().is_none() {
+            if let Some(handle) = inner.handle.take() {
+                elevated::close(handle);
+            }
+        }
 
         /* A loader this app does not hold a handle on still hooks whatever game
         it finds, so one left by an earlier run has to be cleared first. */
@@ -629,9 +660,9 @@ impl PatcherState {
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
         let log_path = log_dir.join(format!("loader-{stamp}.log"));
         let script_path = log_dir.join("loader-run.cmd");
-        fs::write(
+        write_script(
             &script_path,
-            loader_script(loader_exe, &dll, overlay, &log_path),
+            &loader_script(loader_exe, &dll, overlay, &log_path),
         )?;
 
         let command = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
@@ -706,21 +737,70 @@ fn loader_script(loader: &Path, dll: &Path, overlay: &Path, log: &Path) -> Strin
     )
 }
 
+/// Write the script in the code page `cmd` reads a batch file with.
+///
+/// `cmd` parses a `.cmd` byte by byte under the OEM code page, so the UTF-8 a Rust
+/// string writes turns every non-ASCII path in it into mojibake. A Chinese user name
+/// under `%APPDATA%` is enough to leave the loader unstarted with "the system cannot
+/// find the path specified".
+#[cfg(windows)]
+fn write_script(path: &Path, script: &str) -> AppResult<()> {
+    use windows_sys::Win32::Globalization::{GetOEMCP, WideCharToMultiByte};
+
+    let wide: Vec<u16> = script.encode_utf16().collect();
+    let mut bytes = vec![0u8; wide.len() * 2 + 1];
+
+    // SAFETY: `wide` holds `wide.len()` units, and `bytes` is sized for the worst
+    // case of one code unit becoming two bytes.
+    let written = unsafe {
+        WideCharToMultiByte(
+            GetOEMCP(),
+            0,
+            wide.as_ptr(),
+            wide.len() as i32,
+            bytes.as_mut_ptr(),
+            bytes.len() as i32,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        )
+    };
+
+    if written <= 0 {
+        return Err(AppError::Other(
+            "the loader's script could not be written in the console code page".into(),
+        ));
+    }
+
+    bytes.truncate(written as usize);
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn write_script(path: &Path, script: &str) -> AppResult<()> {
+    fs::write(path, script)?;
+    Ok(())
+}
+
 /// Read the bytes written since the last check, and fold whole lines into the status.
 fn refresh_from_log(inner: &mut Inner) {
     let Some(path) = inner.log_path.clone() else {
         return;
     };
-    let Ok(bytes) = fs::read(&path) else {
+    let Ok(mut file) = fs::File::open(&path) else {
         return;
     };
-    if bytes.len() as u64 <= inner.log_offset {
+    if file.seek(SeekFrom::Start(inner.log_offset)).is_err() {
         return;
     }
 
-    let fresh = &bytes[inner.log_offset as usize..];
-    inner.log_offset = bytes.len() as u64;
-    inner.log_pending.push_str(&String::from_utf8_lossy(fresh));
+    let mut fresh = Vec::new();
+    if file.read_to_end(&mut fresh).is_err() || fresh.is_empty() {
+        return;
+    }
+
+    inner.log_offset += fresh.len() as u64;
+    inner.log_pending.push_str(&String::from_utf8_lossy(&fresh));
 
     while let Some(end) = inner.log_pending.find('\n') {
         let line = inner.log_pending[..end].trim_end_matches('\r').to_string();
@@ -748,6 +828,12 @@ fn apply_loader_line(inner: &mut Inner, line: &str) {
         } else if rest == "injected" || rest.starts_with("dll acknowledged") {
             inner.saw_injected = true;
             inner.status.state = Some("injected".into());
+        } else if rest == "waiting for game" {
+            /* The host says this once its game is gone, so the verdict of that
+            game is not the state of the scan that follows. */
+            inner.saw_attached = false;
+            inner.saw_injected = false;
+            inner.status.state = Some("scanning".into());
         } else if rest.starts_with("game found") {
             inner.saw_attached = true;
             if !inner.saw_injected {

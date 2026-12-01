@@ -301,7 +301,9 @@ function SkinCardItem({ card, appliedSkinId, lastSkinId, pending, onPick }: Skin
 
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-surface-700 bg-surface-800 p-2">
-      <div className="aspect-video w-full overflow-hidden rounded-md bg-surface-900">
+      {/* The catalog's art is a 308x560 loading card, so the box follows that
+          ratio rather than a video one that cropped it to a band. */}
+      <div className="aspect-[11/20] w-full overflow-hidden rounded-md bg-surface-900">
         {shown.artUrl && (
           <img src={shown.artUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
         )}
